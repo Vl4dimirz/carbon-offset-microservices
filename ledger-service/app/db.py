@@ -3,8 +3,6 @@ import os
 
 import psycopg
 
-DATABASE_URL = os.environ["DATABASE_URL"]
-
 SCHEMA_STATEMENTS = [
     """
     CREATE TABLE IF NOT EXISTS contributions (
@@ -32,12 +30,33 @@ SCHEMA_STATEMENTS = [
 ]
 
 
+def _database_url() -> str:
+    # Read lazily so a missing var surfaces as a clear error, not an import-time crash.
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        raise RuntimeError("DATABASE_URL is not set")
+    return url
+
+
 def get_conn():
     """A fresh connection with autocommit OFF (explicit transactions for money safety)."""
-    return psycopg.connect(DATABASE_URL, autocommit=False)
+    return psycopg.connect(_database_url(), autocommit=False)
 
 
 def init_db():
-    with psycopg.connect(DATABASE_URL, autocommit=True) as conn:
+    with psycopg.connect(_database_url(), autocommit=True) as conn:
         for stmt in SCHEMA_STATEMENTS:
             conn.execute(stmt)
+
+
+def db_status():
+    """Diagnostic for /health: attempt a trivial query, report result without leaking secrets."""
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        return False, "DATABASE_URL not set"
+    try:
+        with psycopg.connect(url, autocommit=True, connect_timeout=5) as conn:
+            conn.execute("SELECT 1")
+        return True, "connected"
+    except Exception as exc:  # noqa: BLE001 — diagnostic path
+        return False, f"{type(exc).__name__}: {exc}"

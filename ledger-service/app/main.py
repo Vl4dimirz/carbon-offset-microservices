@@ -22,7 +22,7 @@ import psycopg
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from .db import get_conn, init_db
+from .db import db_status, get_conn, init_db
 
 EMISSION_URL = os.environ.get("EMISSION_SERVICE_URL", "http://emission-service:8000")
 PLATFORM_FEE_RATE = Decimal(os.environ.get("PLATFORM_FEE_RATE", "0.20"))  # 20% platform, 80% planting vendor
@@ -32,7 +32,11 @@ app = FastAPI(title="Ledger Service", version="1.0.0")
 
 @app.on_event("startup")
 def _startup():
-    init_db()
+    # Never let a DB hiccup crash the boot — surface it via /health instead of a silent 502.
+    try:
+        init_db()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[startup] init_db failed: {type(exc).__name__}: {exc}", flush=True)
 
 
 class Trip(BaseModel):
@@ -50,7 +54,8 @@ class ContributionRequest(BaseModel):
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "ledger"}
+    ok, detail = db_status()
+    return {"status": "ok", "service": "ledger", "db_ok": ok, "db_detail": detail}
 
 
 @app.post("/contributions")
